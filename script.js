@@ -13,7 +13,11 @@
   const btnTheme = document.getElementById('theme');
   const navBtns = [...document.querySelectorAll('.nav [data-target]')];
   const sections = [...document.querySelectorAll('[data-section]')];
+  const mobileMQ = window.matchMedia('(max-width: 820px)');
+  const coarsePointer = window.matchMedia('(pointer: coarse)');
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  mobileMQ.addEventListener('change', () => location.reload());
+  if (mobileMQ.matches) track.setAttribute('aria-label', 'Portfolio');
   
   /* ---------- Theme ---------- */
   function syncThemeLabel() {
@@ -80,29 +84,58 @@
   const DECAY = 0.92;
   const STRENGTH = 0.16;   // resting core heat = STRENGTH / (1 - DECAY) = 2
   let gw, gh, cell, raw, temp, img;
+  let heatCssWidth = 0, heatCssHeight = 0;
+  let heatEmpty = true;
 
   function sizeHeat() {
+    // Match the bitmap to the canvas's actual fixed-screen box, not the mobile viewport height.
+    const rect = canvas.getBoundingClientRect();
+    const cssWidth = rect.width, cssHeight = rect.height;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(innerWidth * dpr);
-    canvas.height = Math.round(innerHeight * dpr);
-    // About one heat cell per 4 CSS pixels, so there are no visible blocks.
-    gw = Math.min(480, Math.max(120, Math.round(innerWidth / 4)));
-    gh = Math.max(30, Math.round(gw * innerHeight / innerWidth));
-    cell = innerWidth / gw;
+    canvas.width = Math.round(cssWidth * dpr);
+    canvas.height = Math.round(cssHeight * dpr);
+    // Coarse pointers get a finer heat grid; desktop keeps the original four-pixel grid.
+    gw = coarsePointer.matches
+      ? Math.round(cssWidth / 2.5)
+      : Math.min(480, Math.max(120, Math.round(cssWidth / 4)));
+    gh = Math.max(30, Math.round(gw * cssHeight / cssWidth));
+    if (coarsePointer.matches && gw * gh > 80000) {
+      const scale = Math.sqrt(80000 / (gw * gh));
+      gw = Math.max(1, Math.floor(gw * scale));
+      gh = Math.max(1, Math.floor(gh * scale));
+    }
+    cell = cssWidth / gw;
     off.width = gw;
     off.height = gh;
     raw = new Float32Array(gw * gh);
     temp = new Float32Array(gw * gh);
     img = octx.createImageData(gw, gh);
+    heatCssWidth = cssWidth;
+    heatCssHeight = cssHeight;
   }
   sizeHeat();
-  window.addEventListener('resize', sizeHeat);
+  if ('ResizeObserver' in window) {
+    const heatObserver = new ResizeObserver(entries => {
+      const rect = entries[0].contentRect;
+      const widthChanged = Math.abs(rect.width - heatCssWidth) >= 1;
+      const heightChanged = Math.abs(rect.height - heatCssHeight);
+      // Ignore small address-bar-only height changes; rebuild for real width or large height changes.
+      if (widthChanged || heightChanged >= 120) sizeHeat();
+    });
+    heatObserver.observe(canvas);
+  } else {
+    window.addEventListener('resize', sizeHeat);
+  }
 
-  function lensRadius() { return innerWidth < 700 ? 105 : 190; }
+  function lensRadius() {
+    if (mobileMQ.matches) return 70;
+    return innerWidth < 700 ? 105 : 190;
+  }
 
   // Circular kernel that reaches exactly zero at the radius: no square or
   // octagonal cut-off, so the rim dissolves instead of ending in an edge.
   function stamp(px, py, T) {
+    heatEmpty = false;
     const gx = px / cell, gy = py / cell;
     const R = lensRadius() / cell, R2 = R * R;
     const span = Math.ceil(R);
@@ -125,6 +158,8 @@
 
   function renderHeat() {
     const d = img.data;
+    // Apply dark-mode brightness in pixels, avoiding a full-canvas mobile CSS filter.
+    const brightness = root.getAttribute('data-theme') === 'dark' ? 1.18 : 1;
     for (let i = 0, p = 0; i < raw.length; i++, p += 4) {
       const r = raw[i];
       if (r < 0.01) { d[p + 3] = 0; continue; }
@@ -137,9 +172,9 @@
       let idx = core * (0.01 + 0.99 * k) + (Math.random() - 0.5) * 0.003; // tiny dither hides banding
       idx = idx < 0 ? 0 : idx > 1 ? 1 : idx;
       const li = ((idx * (LUTN - 1)) | 0) * 3;
-      d[p] = lut[li];
-      d[p + 1] = lut[li + 1];
-      d[p + 2] = lut[li + 2];
+      d[p] = Math.min(255, lut[li] * brightness);
+      d[p + 1] = Math.min(255, lut[li + 1] * brightness);
+      d[p + 2] = Math.min(255, lut[li + 2] * brightness);
       d[p + 3] = a * 255 + (Math.random() - 0.5);
     }
     octx.putImageData(img, 0, 0);
@@ -177,6 +212,7 @@
     });
   }
   function openDetail(el, by) {
+    if (mobileMQ.matches) return;
     if (caseOpen) return;
     const d = DETAILS[el.dataset.detail];
     if (!d) return;
@@ -211,9 +247,11 @@
     el.addEventListener('blur', () => { if (openBy === 'focus') closeDetail(); });
     el.addEventListener('pointerup', e => {
       if (e.pointerType !== 'touch') return;
+      if (mobileMQ.matches) { openCase(el); return; }
       if (openEl === el) openCase(el); else openDetail(el, 'touch');
     });
     el.addEventListener('click', e => {
+      if (mobileMQ.matches) { openCase(el); return; }
       if (e.pointerType === 'touch') return; // touch uses tap-to-preview, tap-again-to-open
       openCase(el);
     });
@@ -250,6 +288,8 @@
   function touchUpdate(e) {
     const t = e.touches[0];
     if (!t) return;
+    root.classList.remove('has-hand');
+    hand.classList.remove('on');
     active = true;
     cx = t.clientX; cy = t.clientY;
   }
@@ -266,7 +306,7 @@
   const casePull = document.getElementById('pull');
   const caseBackBtn = document.getElementById('caseBack');
   const PULL_MAX = 240;
-  let caseOpen = false, caseOrigin = null, pull = 0, wheelBlockUntil = 0;
+  let caseOpen = false, caseOrigin = null, pull = 0, wheelBlockUntil = 0, casePageScrollY = 0;
   let sc = track; // the scroller currently in charge
   [track, caseTrack].forEach(el => { el._t = el.scrollLeft; el._last = el.scrollLeft; });
 
@@ -379,13 +419,25 @@
   function updateStage() {
     if (!stageItems.length) return;
     const kids = caseTrack.children;
-    const probe = caseTrack.scrollLeft + innerWidth * 0.5;
-    let m = -1;
-    for (let i = 0; i < kids.length; i++) {
-      if (kids[i].offsetLeft > probe) break;
-      if (kids[i].dataset.m !== undefined) m = +kids[i].dataset.m;
+    let idx = 0;
+    if (mobileMQ.matches) {
+      const stageBottom = stageEl.getBoundingClientRect().bottom;
+      const probe = caseEl.scrollTop + stageBottom + (caseEl.clientHeight - stageBottom) * 0.5;
+      let m = -1;
+      for (let i = 0; i < kids.length; i++) {
+        if (kids[i].offsetTop > probe) break;
+        if (kids[i].dataset.m !== undefined) m = +kids[i].dataset.m;
+      }
+      idx = Math.max(0, Math.min(stageItems.length - 1, m));
+    } else {
+      const probe = caseTrack.scrollLeft + innerWidth * 0.5;
+      let m = -1;
+      for (let i = 0; i < kids.length; i++) {
+        if (kids[i].offsetLeft > probe) break;
+        if (kids[i].dataset.m !== undefined) m = +kids[i].dataset.m;
+      }
+      idx = Math.max(0, Math.min(stageItems.length - 1, m));
     }
-    const idx = Math.max(0, Math.min(stageItems.length - 1, m));
     if (idx === stageOn) return;
     stageOn = idx;
     stageItems.forEach((it, i) => {
@@ -528,6 +580,7 @@
 
   // Sit the text as low as the tallest description allows, so little empty space is left under it.
   function layoutCaseText() {
+    if (mobileMQ.matches) return;
     let maxH = 0;
     caseTrack.querySelectorAll('.cpanel.sec:not(.end), .cpanel.spacer').forEach(pn => {
       const f = pn.firstElementChild, l = pn.lastElementChild;
@@ -545,17 +598,23 @@
 
   function openCase(el) {
     if (caseOpen || !DETAILS[el.dataset.detail]) return;
+    if (mobileMQ.matches) casePageScrollY = window.scrollY;
     closeDetail();
     buildCase(el);
     caseOrigin = el;
     caseOpen = true;
     caseEl.classList.add('open');
     caseEl.insertBefore(canvas, caseTrack);
+    if (mobileMQ.matches) {
+      caseEl.insertBefore(stageEl, caseTrack);
+      caseEl.scrollTop = 0;
+    }
     caseEl.setAttribute('aria-hidden', 'false');
     track.setAttribute('inert', '');
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     sc = caseTrack;
     caseTrack.scrollLeft = 0; caseTrack._t = 0; caseTrack._last = 0;
+    if (mobileMQ.matches) updateStage();
     prevSL = 0; shiftAcc = 0; pull = 0; overMedia = false;
     caseBackBtn.classList.remove('gone'); caseBackBtn.tabIndex = 0;
     caseBackBtn.classList.add('peek');
@@ -568,6 +627,10 @@
     caseOpen = false;
     caseEl.classList.remove('open');
     document.body.appendChild(canvas);
+    if (mobileMQ.matches) {
+      caseEl.insertBefore(stageEl, casePull);
+      window.scrollTo(0, casePageScrollY);
+    }
     caseEl.setAttribute('aria-hidden', 'true');
     track.removeAttribute('inert');
     sc = track;
@@ -587,6 +650,7 @@
   const clampT = v => Math.min(maxScroll(), Math.max(0, v));
 
   window.addEventListener('wheel', e => {
+    if (mobileMQ.matches) return;
     if (viewerOpen) return; // the resume viewer scrolls vertically on its own
     if (performance.now() < wheelBlockUntil) { e.preventDefault(); return; }
     const unit = e.deltaMode === 1 ? 32 : 1;
@@ -622,6 +686,7 @@
   let touchX0 = null;
   window.addEventListener('touchstart', e => { touchX0 = e.touches[0] ? e.touches[0].clientX : null; }, { passive: true });
   window.addEventListener('touchmove', e => {
+    if (mobileMQ.matches) return;
     if (!caseOpen || touchX0 == null || !e.touches[0]) return;
     const dx = e.touches[0].clientX - touchX0;
     if (sc.scrollLeft <= 1 && dx > 0) {
@@ -637,6 +702,7 @@
       if (caseOpen) { e.preventDefault(); closeCase(); } else if (openEl) closeDetail();
       return;
     }
+    if (mobileMQ.matches) return;
     const step = innerWidth * 0.5;
     let d = 0;
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown') d = step;
@@ -650,6 +716,10 @@
     const el = document.getElementById(b.dataset.target);
     if (!el) return;
     if (caseOpen) closeCase();
+    if (mobileMQ.matches) {
+      el.scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
     track._t = clampT(el.offsetLeft);
     if (reduce) track.scrollLeft = track._t;
   }));
@@ -660,6 +730,21 @@
   }, { passive: true }));
 
   function updateProgress() {
+    if (mobileMQ.matches) {
+      const max = Math.max(0, document.documentElement.scrollHeight - innerHeight);
+      const p = max > 0 ? window.scrollY / max : 0;
+      bar.style.setProperty('--p', p.toFixed(4));
+      pct.textContent = Math.round(p * 100) + '%';
+      let current = sections[0];
+      let nearest = Infinity;
+      sections.forEach(section => {
+        const rect = section.getBoundingClientRect();
+        const distance = Math.abs(rect.top + rect.height / 2 - innerHeight / 2);
+        if (distance < nearest) { nearest = distance; current = section; }
+      });
+      navBtns.forEach(b => b.setAttribute('aria-current', String(b.dataset.target === current.id)));
+      return;
+    }
     const max = maxScroll();
     const p = max > 0 ? sc.scrollLeft / max : 0;
     bar.style.setProperty('--p', p.toFixed(4));
@@ -778,6 +863,11 @@
   previewBtn.addEventListener('click', openViewer);
   viewerClose.addEventListener('click', closeViewer);
   viewerEl.addEventListener('click', e => { if (e.target === viewerEl || e.target === viewerScroll) closeViewer(); });
+  if (mobileMQ.matches) {
+    window.addEventListener('scroll', updateProgress, { passive: true });
+    document.getElementById('case').addEventListener('scroll', updateProgress, { passive: true });
+    updateProgress();
+  }
 
   /* ---------- Frame loop ---------- */
   let prevSL = sc.scrollLeft, shiftAcc = 0, prevCx = 0, tilt = 0, handScale = 0.78;
@@ -802,7 +892,7 @@
   }
 
   function frame() {
-    if (!reduce) {
+    if (!reduce && !mobileMQ.matches) {
       const cur = sc.scrollLeft;
       const diff = sc._t - cur;
       if (Math.abs(diff) > 1) {
@@ -845,10 +935,19 @@
       syncHover(under && under.closest ? under.closest('[data-detail]') : null);
     }
 
-    for (let i = 0; i < raw.length; i++) raw[i] *= DECAY;
-    if (active && !overMedia) { // the lens steps aside over media so work is seen in its true colour
-      const T = Math.min(1, Math.max(0, (sc.scrollLeft + cx) / sc.scrollWidth));
-      stamp(cx, cy, T);
+    const heatInteraction = active && !overMedia && !reduce;
+    if (!heatEmpty || heatInteraction) {
+      for (let i = 0; i < raw.length; i++) raw[i] *= DECAY;
+      if (heatInteraction) { // the lens steps aside over media so work is seen in its true colour
+        const T = Math.min(1, Math.max(0, (sc.scrollLeft + cx) / sc.scrollWidth));
+        stamp(cx, cy, T);
+      }
+      heatEmpty = true;
+      for (let i = 0; i < raw.length; i++) {
+        if (raw[i] >= 0.01) { heatEmpty = false; break; }
+      }
+      // Skip decay and redraw work while the field is empty and the finger is not active.
+      if (!heatEmpty) renderHeat();
     }
 
     // The hand leans with the flow of the page and with its own motion.
@@ -858,7 +957,6 @@
     const scaleTarget = over ? 0.92 : 0.78;
     handScale += (scaleTarget - handScale) * 0.2;
     handIn.style.transform = 'scale(' + handScale.toFixed(3) + ') rotate(' + tilt.toFixed(2) + 'deg)';
-    renderHeat();
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
