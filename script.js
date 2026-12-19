@@ -85,6 +85,7 @@
   const STRENGTH = 0.16;   // resting core heat = STRENGTH / (1 - DECAY) = 2
   let gw, gh, cell, raw, temp, img;
   let heatCssWidth = 0, heatCssHeight = 0;
+  let heatEmpty = true;
 
   function sizeHeat() {
     // Match the bitmap to the canvas's actual fixed-screen box, not the mobile viewport height.
@@ -134,6 +135,7 @@
   // Circular kernel that reaches exactly zero at the radius: no square or
   // octagonal cut-off, so the rim dissolves instead of ending in an edge.
   function stamp(px, py, T) {
+    heatEmpty = false;
     const gx = px / cell, gy = py / cell;
     const R = lensRadius() / cell, R2 = R * R;
     const span = Math.ceil(R);
@@ -933,10 +935,19 @@
       syncHover(under && under.closest ? under.closest('[data-detail]') : null);
     }
 
-    for (let i = 0; i < raw.length; i++) raw[i] *= DECAY;
-    if (active && !overMedia && !reduce) { // the lens steps aside over media so work is seen in its true colour
-      const T = Math.min(1, Math.max(0, (sc.scrollLeft + cx) / sc.scrollWidth));
-      stamp(cx, cy, T);
+    const heatInteraction = active && !overMedia && !reduce;
+    if (!heatEmpty || heatInteraction) {
+      for (let i = 0; i < raw.length; i++) raw[i] *= DECAY;
+      if (heatInteraction) { // the lens steps aside over media so work is seen in its true colour
+        const T = Math.min(1, Math.max(0, (sc.scrollLeft + cx) / sc.scrollWidth));
+        stamp(cx, cy, T);
+      }
+      heatEmpty = true;
+      for (let i = 0; i < raw.length; i++) {
+        if (raw[i] >= 0.01) { heatEmpty = false; break; }
+      }
+      // Skip decay and redraw work while the field is empty and the finger is not active.
+      if (!heatEmpty) renderHeat();
     }
 
     // The hand leans with the flow of the page and with its own motion.
@@ -946,7 +957,6 @@
     const scaleTarget = over ? 0.92 : 0.78;
     handScale += (scaleTarget - handScale) * 0.2;
     handIn.style.transform = 'scale(' + handScale.toFixed(3) + ') rotate(' + tilt.toFixed(2) + 'deg)';
-    renderHeat();
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
