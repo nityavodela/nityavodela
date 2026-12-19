@@ -535,7 +535,6 @@
   :root[data-theme="dark"] .case-track {
     text-shadow: 0 0 1px rgba(0, 0, 0, 0.55), 0 0 7px rgba(0, 0, 0, 0.4), 0 0 18px rgba(0, 0, 0, 0.22);
   }
-  :root[data-theme="dark"] #heat { filter: brightness(1.18); }
 
   /* Glass hand cursor (no filter/opacity on ancestors of .glass, or the blur can't see the page) */
   .hand {

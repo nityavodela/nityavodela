@@ -156,6 +156,8 @@
 
   function renderHeat() {
     const d = img.data;
+    // Apply dark-mode brightness in pixels, avoiding a full-canvas mobile CSS filter.
+    const brightness = root.getAttribute('data-theme') === 'dark' ? 1.18 : 1;
     for (let i = 0, p = 0; i < raw.length; i++, p += 4) {
       const r = raw[i];
       if (r < 0.01) { d[p + 3] = 0; continue; }
@@ -168,9 +170,9 @@
       let idx = core * (0.01 + 0.99 * k) + (Math.random() - 0.5) * 0.003; // tiny dither hides banding
       idx = idx < 0 ? 0 : idx > 1 ? 1 : idx;
       const li = ((idx * (LUTN - 1)) | 0) * 3;
-      d[p] = lut[li];
-      d[p + 1] = lut[li + 1];
-      d[p + 2] = lut[li + 2];
+      d[p] = Math.min(255, lut[li] * brightness);
+      d[p + 1] = Math.min(255, lut[li + 1] * brightness);
+      d[p + 2] = Math.min(255, lut[li + 2] * brightness);
       d[p + 3] = a * 255 + (Math.random() - 0.5);
     }
     octx.putImageData(img, 0, 0);
