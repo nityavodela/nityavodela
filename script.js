@@ -83,23 +83,40 @@
   const DECAY = 0.92;
   const STRENGTH = 0.16;   // resting core heat = STRENGTH / (1 - DECAY) = 2
   let gw, gh, cell, raw, temp, img;
+  let heatCssWidth = 0, heatCssHeight = 0;
 
   function sizeHeat() {
+    // Match the bitmap to the canvas's actual fixed-screen box, not the mobile viewport height.
+    const rect = canvas.getBoundingClientRect();
+    const cssWidth = rect.width, cssHeight = rect.height;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(innerWidth * dpr);
-    canvas.height = Math.round(innerHeight * dpr);
+    canvas.width = Math.round(cssWidth * dpr);
+    canvas.height = Math.round(cssHeight * dpr);
     // About one heat cell per 4 CSS pixels, so there are no visible blocks.
-    gw = Math.min(480, Math.max(120, Math.round(innerWidth / 4)));
-    gh = Math.max(30, Math.round(gw * innerHeight / innerWidth));
-    cell = innerWidth / gw;
+    gw = Math.min(480, Math.max(120, Math.round(cssWidth / 4)));
+    gh = Math.max(30, Math.round(gw * cssHeight / cssWidth));
+    cell = cssWidth / gw;
     off.width = gw;
     off.height = gh;
     raw = new Float32Array(gw * gh);
     temp = new Float32Array(gw * gh);
     img = octx.createImageData(gw, gh);
+    heatCssWidth = cssWidth;
+    heatCssHeight = cssHeight;
   }
   sizeHeat();
-  window.addEventListener('resize', sizeHeat);
+  if ('ResizeObserver' in window) {
+    const heatObserver = new ResizeObserver(entries => {
+      const rect = entries[0].contentRect;
+      const widthChanged = Math.abs(rect.width - heatCssWidth) >= 1;
+      const heightChanged = Math.abs(rect.height - heatCssHeight);
+      // Ignore small address-bar-only height changes; rebuild for real width or large height changes.
+      if (widthChanged || heightChanged >= 120) sizeHeat();
+    });
+    heatObserver.observe(canvas);
+  } else {
+    window.addEventListener('resize', sizeHeat);
+  }
 
   function lensRadius() {
     if (mobileMQ.matches) return 70;
