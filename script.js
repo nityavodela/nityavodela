@@ -321,6 +321,98 @@
   // as the story scrolls, so the work stays in the middle and the text stays at the bottom.
   const stageEl = document.getElementById('stage');
   let stageItems = [], stageOn = -2;
+  const videoStates = new WeakMap();
+
+  function getVideoState(v) {
+    let state = videoStates.get(v);
+    if (!state) {
+      state = {
+        active: false, activeSince: 0, lastAttemptAt: 0, waitingForData: false,
+        gestureRetryUsed: false, gestureListeners: [], userPaused: false,
+        suppressPause: false, lastControlGesture: 0, failed: false, manualRequested: false,
+        poster: null, playButton: null
+      };
+      videoStates.set(v, state);
+    }
+    return state;
+  }
+
+  function showVideoButton(v) {
+    const state = getVideoState(v);
+    if (state.failed || !state.active || state.playButton) return;
+    const button = mk('button', 'stage-play', 'Play');
+    button.type = 'button';
+    button.setAttribute('aria-label', 'Play stage video');
+    button.addEventListener('click', () => {
+      state.manualRequested = true;
+      state.userPaused = false;
+      playActive(v, true);
+    });
+    state.playButton = button;
+    stageEl.appendChild(button);
+  }
+
+  function hideVideoButton(v) {
+    const state = videoStates.get(v);
+    if (!state || !state.playButton) return;
+    state.playButton.remove();
+    state.playButton = null;
+  }
+
+  function watchForVideoGesture(v, state) {
+    if (state.gestureRetryUsed || state.gestureListeners.length || state.failed) return;
+    const retry = () => {
+      state.gestureListeners.forEach(([type, listener]) => window.removeEventListener(type, listener));
+      state.gestureListeners = [];
+      state.gestureRetryUsed = true;
+      if (state.active && !state.userPaused) playActive(v, true);
+    };
+    ['pointerdown', 'touchstart', 'keydown', 'scroll'].forEach(type => {
+      window.addEventListener(type, retry, { once: true, passive: true });
+      state.gestureListeners.push([type, retry]);
+    });
+  }
+
+  function revealVideo(v) {
+    const state = getVideoState(v);
+    if (state.poster) state.poster.classList.add('video-hidden');
+    v.classList.add('video-ready');
+  }
+
+  function playActive(v, userInitiated = false) {
+    const state = getVideoState(v);
+    if (!state.active || state.failed || state.userPaused) return;
+    if (userInitiated) state.manualRequested = true;
+    if (reduce && !state.manualRequested) return;
+    // Wait for a decoded frame, then retain a one-shot gesture retry if autoplay is denied.
+    if (v.readyState < 2) {
+      if (!state.waitingForData) {
+        state.waitingForData = true;
+        v.addEventListener('loadeddata', () => {
+          state.waitingForData = false;
+          if (!reduce || state.manualRequested) revealVideo(v);
+          if (state.active && !state.userPaused) playActive(v);
+        }, { once: true });
+      }
+      return;
+    }
+    state.lastAttemptAt = performance.now();
+    const result = v.play();
+    if (result && result.catch) result.catch(() => watchForVideoGesture(v, state));
+  }
+
+  function updateActiveVideo() {
+    const item = stageItems[stageOn];
+    const v = item && item.querySelector('video');
+    if (!v) return;
+    const state = getVideoState(v);
+    const now = performance.now();
+    if (reduce && !state.manualRequested) showVideoButton(v);
+    // Recover from transient play failures without retrying more often than twice per second.
+    else if (state.active && v.paused && !state.userPaused && !state.failed && now - state.lastAttemptAt >= 500) playActive(v);
+    if (state.active && v.paused && !state.userPaused && !state.failed &&
+      (reduce || now - state.activeSince >= 1500)) showVideoButton(v);
+  }
 
   let galleryMode = false, galleryEl = null, gSlides = [], gAccum = 0, gCool = 0, gCount = null, gPrev = null, gNext = null;
 
@@ -396,10 +488,54 @@
       if (m.type === 'video') {
         node = document.createElement('video');
         node.src = m.src;
-        if (m.poster) node.poster = m.poster;
-        node.muted = true; node.loop = true; node.playsInline = true; node.preload = 'metadata';
+        if (m.poster) {
+          node.poster = m.poster;
+          const poster = document.createElement('img');
+          poster.src = m.poster;
+          poster.alt = '';
+          poster.decoding = 'async';
+          poster.setAttribute('aria-hidden', 'true');
+          poster.className = 'c-media video-poster';
+          it.appendChild(poster);
+          getVideoState(node).poster = poster;
+        }
+        ['muted', 'playsinline', 'webkit-playsinline', 'loop', 'disablepictureinpicture', 'disableremoteplayback']
+          .forEach(attribute => node.setAttribute(attribute, ''));
+        node.muted = true;
+        node.loop = true;
+        node.playsInline = true;
+        node.preload = 'auto';
+        node.disablePictureInPicture = true;
+        node.disableRemotePlayback = true;
         node.setAttribute('aria-label', m.alt || 'Motion graphic');
         if (reduce) node.controls = true; // no autoplay for people who prefer less motion
+        node.addEventListener('loadeddata', () => {
+          if (!reduce || getVideoState(node).manualRequested) revealVideo(node);
+        });
+        node.addEventListener('playing', () => {
+          revealVideo(node);
+          hideVideoButton(node);
+        });
+        const noteControlGesture = () => {
+          if (node.controls) getVideoState(node).lastControlGesture = performance.now();
+        };
+        node.addEventListener('pointerdown', noteControlGesture, true);
+        node.addEventListener('keydown', noteControlGesture, true);
+        node.addEventListener('pause', () => {
+          const state = getVideoState(node);
+          if (state.suppressPause) state.suppressPause = false;
+          else if (state.active && node.controls && !node.ended &&
+            performance.now() - state.lastControlGesture < 1000) state.userPaused = true;
+        });
+        node.addEventListener('error', () => {
+          const state = getVideoState(node);
+          state.failed = true;
+          node.classList.remove('video-ready');
+          if (state.poster) state.poster.classList.remove('video-hidden');
+          hideVideoButton(node);
+          const fileName = (node.currentSrc || node.src).split('/').pop().split('?')[0];
+          console.error('Stage video failed to load: ' + fileName, node.error);
+        });
       } else {
         node = document.createElement('img');
         node.src = m.src; node.alt = m.alt || ''; node.decoding = 'async';
@@ -445,8 +581,20 @@
       it.classList.toggle('on', on);
       const v = it.querySelector('video');
       if (v) {
-        if (on && !reduce) { const pr = v.play(); if (pr && pr.catch) pr.catch(() => {}); }
-        else v.pause();
+        const state = getVideoState(v);
+        state.active = on;
+        if (on) {
+          state.activeSince = performance.now();
+          state.lastAttemptAt = 0;
+          if (reduce) showVideoButton(v);
+          else playActive(v);
+        } else {
+          hideVideoButton(v);
+          if (!v.paused) {
+            state.suppressPause = true;
+            v.pause();
+          }
+        }
       }
     });
   }
@@ -918,6 +1066,7 @@
       caseBackBtn.classList.toggle('gone', done);
       caseBackBtn.tabIndex = done ? -1 : 0;
       updateStage();
+      updateActiveVideo();
       overMedia = active && inStage(cx, cy);
     } else overMedia = false;
 
