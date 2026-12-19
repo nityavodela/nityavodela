@@ -13,7 +13,10 @@
   const btnTheme = document.getElementById('theme');
   const navBtns = [...document.querySelectorAll('.nav [data-target]')];
   const sections = [...document.querySelectorAll('[data-section]')];
+  const mobileMQ = window.matchMedia('(max-width: 820px)');
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  mobileMQ.addEventListener('change', () => location.reload());
+  if (mobileMQ.matches) track.setAttribute('aria-label', 'Portfolio');
   
   /* ---------- Theme ---------- */
   function syncThemeLabel() {
@@ -98,7 +101,10 @@
   sizeHeat();
   window.addEventListener('resize', sizeHeat);
 
-  function lensRadius() { return innerWidth < 700 ? 105 : 190; }
+  function lensRadius() {
+    if (mobileMQ.matches) return 70;
+    return innerWidth < 700 ? 105 : 190;
+  }
 
   // Circular kernel that reaches exactly zero at the radius: no square or
   // octagonal cut-off, so the rim dissolves instead of ending in an edge.
@@ -177,6 +183,7 @@
     });
   }
   function openDetail(el, by) {
+    if (mobileMQ.matches) return;
     if (caseOpen) return;
     const d = DETAILS[el.dataset.detail];
     if (!d) return;
@@ -211,9 +218,11 @@
     el.addEventListener('blur', () => { if (openBy === 'focus') closeDetail(); });
     el.addEventListener('pointerup', e => {
       if (e.pointerType !== 'touch') return;
+      if (mobileMQ.matches) { openCase(el); return; }
       if (openEl === el) openCase(el); else openDetail(el, 'touch');
     });
     el.addEventListener('click', e => {
+      if (mobileMQ.matches) { openCase(el); return; }
       if (e.pointerType === 'touch') return; // touch uses tap-to-preview, tap-again-to-open
       openCase(el);
     });
@@ -250,6 +259,8 @@
   function touchUpdate(e) {
     const t = e.touches[0];
     if (!t) return;
+    root.classList.remove('has-hand');
+    hand.classList.remove('on');
     active = true;
     cx = t.clientX; cy = t.clientY;
   }
@@ -266,7 +277,7 @@
   const casePull = document.getElementById('pull');
   const caseBackBtn = document.getElementById('caseBack');
   const PULL_MAX = 240;
-  let caseOpen = false, caseOrigin = null, pull = 0, wheelBlockUntil = 0;
+  let caseOpen = false, caseOrigin = null, pull = 0, wheelBlockUntil = 0, casePageScrollY = 0;
   let sc = track; // the scroller currently in charge
   [track, caseTrack].forEach(el => { el._t = el.scrollLeft; el._last = el.scrollLeft; });
 
@@ -379,13 +390,25 @@
   function updateStage() {
     if (!stageItems.length) return;
     const kids = caseTrack.children;
-    const probe = caseTrack.scrollLeft + innerWidth * 0.5;
-    let m = -1;
-    for (let i = 0; i < kids.length; i++) {
-      if (kids[i].offsetLeft > probe) break;
-      if (kids[i].dataset.m !== undefined) m = +kids[i].dataset.m;
+    let idx = 0;
+    if (mobileMQ.matches) {
+      const stageBottom = stageEl.getBoundingClientRect().bottom;
+      const probe = caseEl.scrollTop + stageBottom + (caseEl.clientHeight - stageBottom) * 0.5;
+      let m = -1;
+      for (let i = 0; i < kids.length; i++) {
+        if (kids[i].offsetTop > probe) break;
+        if (kids[i].dataset.m !== undefined) m = +kids[i].dataset.m;
+      }
+      idx = Math.max(0, Math.min(stageItems.length - 1, m));
+    } else {
+      const probe = caseTrack.scrollLeft + innerWidth * 0.5;
+      let m = -1;
+      for (let i = 0; i < kids.length; i++) {
+        if (kids[i].offsetLeft > probe) break;
+        if (kids[i].dataset.m !== undefined) m = +kids[i].dataset.m;
+      }
+      idx = Math.max(0, Math.min(stageItems.length - 1, m));
     }
-    const idx = Math.max(0, Math.min(stageItems.length - 1, m));
     if (idx === stageOn) return;
     stageOn = idx;
     stageItems.forEach((it, i) => {
@@ -528,6 +551,7 @@
 
   // Sit the text as low as the tallest description allows, so little empty space is left under it.
   function layoutCaseText() {
+    if (mobileMQ.matches) return;
     let maxH = 0;
     caseTrack.querySelectorAll('.cpanel.sec:not(.end), .cpanel.spacer').forEach(pn => {
       const f = pn.firstElementChild, l = pn.lastElementChild;
@@ -545,17 +569,23 @@
 
   function openCase(el) {
     if (caseOpen || !DETAILS[el.dataset.detail]) return;
+    if (mobileMQ.matches) casePageScrollY = window.scrollY;
     closeDetail();
     buildCase(el);
     caseOrigin = el;
     caseOpen = true;
     caseEl.classList.add('open');
     caseEl.insertBefore(canvas, caseTrack);
+    if (mobileMQ.matches) {
+      caseEl.insertBefore(stageEl, caseTrack);
+      caseEl.scrollTop = 0;
+    }
     caseEl.setAttribute('aria-hidden', 'false');
     track.setAttribute('inert', '');
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     sc = caseTrack;
     caseTrack.scrollLeft = 0; caseTrack._t = 0; caseTrack._last = 0;
+    if (mobileMQ.matches) updateStage();
     prevSL = 0; shiftAcc = 0; pull = 0; overMedia = false;
     caseBackBtn.classList.remove('gone'); caseBackBtn.tabIndex = 0;
     caseBackBtn.classList.add('peek');
@@ -568,6 +598,10 @@
     caseOpen = false;
     caseEl.classList.remove('open');
     document.body.appendChild(canvas);
+    if (mobileMQ.matches) {
+      caseEl.insertBefore(stageEl, casePull);
+      window.scrollTo(0, casePageScrollY);
+    }
     caseEl.setAttribute('aria-hidden', 'true');
     track.removeAttribute('inert');
     sc = track;
@@ -587,6 +621,7 @@
   const clampT = v => Math.min(maxScroll(), Math.max(0, v));
 
   window.addEventListener('wheel', e => {
+    if (mobileMQ.matches) return;
     if (viewerOpen) return; // the resume viewer scrolls vertically on its own
     if (performance.now() < wheelBlockUntil) { e.preventDefault(); return; }
     const unit = e.deltaMode === 1 ? 32 : 1;
@@ -622,6 +657,7 @@
   let touchX0 = null;
   window.addEventListener('touchstart', e => { touchX0 = e.touches[0] ? e.touches[0].clientX : null; }, { passive: true });
   window.addEventListener('touchmove', e => {
+    if (mobileMQ.matches) return;
     if (!caseOpen || touchX0 == null || !e.touches[0]) return;
     const dx = e.touches[0].clientX - touchX0;
     if (sc.scrollLeft <= 1 && dx > 0) {
@@ -637,6 +673,7 @@
       if (caseOpen) { e.preventDefault(); closeCase(); } else if (openEl) closeDetail();
       return;
     }
+    if (mobileMQ.matches) return;
     const step = innerWidth * 0.5;
     let d = 0;
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown') d = step;
@@ -650,6 +687,10 @@
     const el = document.getElementById(b.dataset.target);
     if (!el) return;
     if (caseOpen) closeCase();
+    if (mobileMQ.matches) {
+      el.scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
     track._t = clampT(el.offsetLeft);
     if (reduce) track.scrollLeft = track._t;
   }));
@@ -660,6 +701,21 @@
   }, { passive: true }));
 
   function updateProgress() {
+    if (mobileMQ.matches) {
+      const max = Math.max(0, document.documentElement.scrollHeight - innerHeight);
+      const p = max > 0 ? window.scrollY / max : 0;
+      bar.style.setProperty('--p', p.toFixed(4));
+      pct.textContent = Math.round(p * 100) + '%';
+      let current = sections[0];
+      let nearest = Infinity;
+      sections.forEach(section => {
+        const rect = section.getBoundingClientRect();
+        const distance = Math.abs(rect.top + rect.height / 2 - innerHeight / 2);
+        if (distance < nearest) { nearest = distance; current = section; }
+      });
+      navBtns.forEach(b => b.setAttribute('aria-current', String(b.dataset.target === current.id)));
+      return;
+    }
     const max = maxScroll();
     const p = max > 0 ? sc.scrollLeft / max : 0;
     bar.style.setProperty('--p', p.toFixed(4));
@@ -778,6 +834,11 @@
   previewBtn.addEventListener('click', openViewer);
   viewerClose.addEventListener('click', closeViewer);
   viewerEl.addEventListener('click', e => { if (e.target === viewerEl || e.target === viewerScroll) closeViewer(); });
+  if (mobileMQ.matches) {
+    window.addEventListener('scroll', updateProgress, { passive: true });
+    document.getElementById('case').addEventListener('scroll', updateProgress, { passive: true });
+    updateProgress();
+  }
 
   /* ---------- Frame loop ---------- */
   let prevSL = sc.scrollLeft, shiftAcc = 0, prevCx = 0, tilt = 0, handScale = 0.78;
@@ -802,7 +863,7 @@
   }
 
   function frame() {
-    if (!reduce) {
+    if (!reduce && !mobileMQ.matches) {
       const cur = sc.scrollLeft;
       const diff = sc._t - cur;
       if (Math.abs(diff) > 1) {
@@ -846,7 +907,7 @@
     }
 
     for (let i = 0; i < raw.length; i++) raw[i] *= DECAY;
-    if (active && !overMedia) { // the lens steps aside over media so work is seen in its true colour
+    if (active && !overMedia && !reduce) { // the lens steps aside over media so work is seen in its true colour
       const T = Math.min(1, Math.max(0, (sc.scrollLeft + cx) / sc.scrollWidth));
       stamp(cx, cy, T);
     }
