@@ -14,6 +14,7 @@
   const navBtns = [...document.querySelectorAll('.nav [data-target]')];
   const sections = [...document.querySelectorAll('[data-section]')];
   const mobileMQ = window.matchMedia('(max-width: 820px)');
+  const coarsePointer = window.matchMedia('(pointer: coarse)');
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   mobileMQ.addEventListener('change', () => location.reload());
   if (mobileMQ.matches) track.setAttribute('aria-label', 'Portfolio');
@@ -92,9 +93,16 @@
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.round(cssWidth * dpr);
     canvas.height = Math.round(cssHeight * dpr);
-    // About one heat cell per 4 CSS pixels, so there are no visible blocks.
-    gw = Math.min(480, Math.max(120, Math.round(cssWidth / 4)));
+    // Coarse pointers get a finer heat grid; desktop keeps the original four-pixel grid.
+    gw = coarsePointer.matches
+      ? Math.round(cssWidth / 2.5)
+      : Math.min(480, Math.max(120, Math.round(cssWidth / 4)));
     gh = Math.max(30, Math.round(gw * cssHeight / cssWidth));
+    if (coarsePointer.matches && gw * gh > 80000) {
+      const scale = Math.sqrt(80000 / (gw * gh));
+      gw = Math.max(1, Math.floor(gw * scale));
+      gh = Math.max(1, Math.floor(gh * scale));
+    }
     cell = cssWidth / gw;
     off.width = gw;
     off.height = gh;
